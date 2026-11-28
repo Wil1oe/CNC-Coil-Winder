@@ -1,0 +1,3 @@
+/*==================TODO==================*/
+Redo the drive_motors.c to use the new s_curve function
+Put the velocity to step period in the driver motors function

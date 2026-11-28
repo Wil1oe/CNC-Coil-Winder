@@ -1,0 +1,11 @@
+.pio
+.vscode/*
+
+src/CMakeList*
+
+include/
+test/
+CMakeLists.txt
+platformio.ini
+sdkconfig.esp32c3
+lib/README
