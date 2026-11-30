@@ -190,7 +190,7 @@ esp_err_t Stop_ISR_Timer(ISR_t *ISR){
     return err;
 }
 
-esp_err_t start_timer(ISR_t *ISR){
+esp_err_t start_ISR_timer(ISR_t *ISR){
     uint32_t irq = irq_save();
 
     if(ISR->Status & 1u){

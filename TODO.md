@@ -1,59 +1,60 @@
 # TO-DO
-## drive_motor
-Redo do the driver_motor files to use the new s_curve functions
-Put the velocity to step period in the drive motors functions, from the old s_curve files
-Structure
-- Input a motion path struct (Found in s_curve)
-- Convert it to a new struct that stores a step period array
-  - int32_t so the direction can be stored for each step allowing for direction change during a single velocity profile
-- Store if the max velocity repeats at the end of the array and for how long
-- Store the length of the array
+## driver_motor
+Redo write pin, use #include "driver/dedic_gpio.h" instead
+- This can do 8 pins max, it assigns hardware registers and is super fast
+- Still allows the normal interrupt stuff to work
+- Faster option is #include "hal/dedic_gpio_cpu_ll.h"
+  - uses an inline function but cannot use the normal esp-idf interrupts, another thing must be used
 
-Redo the step_motor ISR function, parameters must include
-   - The step period (from event data)
-   - void *ctx (a void pointer that you can assign when creating the timer
-     - Everything other than the step period that is needed must  be put in this struct
-     - This struct must contain
-       - The step period array
-       - The index its going to 
-       - The repeating value
-       - How long that value repeats for
-       - gptimer_handler_t for storing the timer
+put pin writing into the step_motor function in drive_motor.c
 
-Redo the end function
-- Pass in the motion-path as the argument
-- If there is still profiles remaining in the path creating another timer with the next profile
-- If not return and this completely ends the timer
+## GPIO Interrupt
+Create hardware_gpio_interrupt
+use #include "driver/gpio.h" to attach an interrupt to a gpio pin
+pass in a void *arg, this should be a struct with a function pointer and void pointer
+this should allow the interrupt to trigger anything
 
-When creating a timer
-- Need to pass in
-  - The ISR function pointer
-  - The ISR function parameter pointer
-  - The End function
-  - The End function pointer
+have the pin interrupts disable hardware interrupts using the irq_save(void) and irq_restore found in hardware_timer_interrupt, copy these over
+leave this as an option. 
 
+Make two interrupt functions that can be attached as the callback, one with the disable interrupts, one without.
 
+commands to use
 
+### Startup 
+```
+ gpio_install_isr_service(0);
+```
+### Attaching
+```
+///Adds the ISR to the pin with its argument
+gpio_isr_handler_add(GPIO_NUM, Interrupt_Function, &Interrupt_Arg);
 
-Add functions for creating the motor ISR using the create_timer_ISR function from hardware_timer_interrupt.h
-- Callback is step_motor
-- Callback arg is the motor_t motor
-- End Callback is End_Motion_Profile
-- End Callback Arg is the motor_t motor
+///Enables the ISR on the pin
+gpio_intr_enable(GPIO_NUM);
+```
+### Detaching
+```
+///Disables the pin from triggering the ISR
+gpio_intr_disable(GPIO_NUM);
 
-Use the current_period_profile index of profile_period to get
-- pulse_array
-- array_len
-- repeating_val
-- repeating_count
+///Fully disconnecting the pin from the ISR
+gpio_isr_handler_remove(GPIO_NUM);
+```
 
-Create the ISR struct in the motor_t point its arrays to the motor_t structs own arrays to avoid uneeded memory usage
+## Homing Switches
+Use the GPIO interrupt functions to pass in the stop_motor function from drive motor, with the carriage motor as the argument so it can stop the motor.
 
+Maybe pass in another function that then calls stop_motor function so i can do some other things like tell the system that the homing switch has flipped
 
-Create the Convert motion path to step period profiles
-Inputs should be a motor struct and a motion_path struct
-This will create the array in step periods from the velocities, then calculate the repeating values based on v_set, then use accel_end_step and step_count to get the repeating count and step period array length
+## Carriage Drive
+Make the carriage drive files using drive_motor
+Determine the lead screw pitch
+Give a mm to step conversion with remainders calculated
+Have create motion_path function, make sure this considers the step remainders.
+Have a homing sequence using the homing switches functions
 
-Make the start motor ISR function, this should just use the start_timer function from hardware_timer_interrupt.h
-
-
+## Spindle
+Make the spindle files using drive_motor
+Give angle to step conversion with remainders calculated
+have create motion_path function, make sure this considers step remainders
