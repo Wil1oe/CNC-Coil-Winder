@@ -54,14 +54,8 @@ typedef struct {
     /// @brief The step number where the velocity becomes constant
     uint32_t accel_end_step;
 
-    /// @brief The step period values for the acceleration curve
-    int32_t accel_step_period[ARRAY_SIZE];
-
     /// @brief The velocity's for the acceleration curve
     float accel_velocity[ARRAY_SIZE];
-
-    /// @brief The step period for the set velocity
-    int32_t v_set_step_period;
 
     /// @brief Calculation variables
     calculation_variables var;

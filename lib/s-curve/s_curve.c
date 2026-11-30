@@ -90,6 +90,8 @@ static init_profile(velocity_profile *profile, float v_set, float v_init, uint32
     profile->step_count = step_count;
     
     profile->var = compute_curve_varibles(MAX_ACCEL, BASE_INIT_ACCEL, v_set, v_init);
+
+    profile->accel_end_step = profile->var.max_velocity_step;
 }
 
 void create_motion_path(motion_path *path, motion_set motions[], uint32_t number_of_motions){

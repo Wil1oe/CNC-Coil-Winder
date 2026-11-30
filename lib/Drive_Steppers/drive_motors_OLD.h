@@ -1,5 +1,5 @@
-#ifndef DRIVE_MOTORS_H
-#define DRIVE_MOTORS_H
+#ifndef DRIVE_MOTORS_OLD_H
+#define DRIVE_MOTORS_OLD_H
 
 #include "pin_control.h"
 #include "s_curve.h"
