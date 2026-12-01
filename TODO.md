@@ -4,11 +4,19 @@
 Change the step_motor_individual _steps direction after calibrating
 
 ## Carriage Drive
-Make the carriage drive files using drive_motor
-Determine the lead screw pitch
-Give a mm to step conversion with remainders calculated
-Have create motion_path function, make sure this considers the step remainders.
-Have a homing sequence using the homing switches functions
+Change pins after deciding hardware pins
+const int *carriage_pins = {1,0};
+
+const int *limit_switch_pins = {2,3};
+
+MM -> Steps conversion
+```
+#define LEAD_SCREW_PITCH 1
+#define MICRO_STEPS 4
+#define FULL_STEPS_PER_REV 200
+#define STEPS_PER_REV MICRO_STEPS * STEPS_PER_REV
+#define STEPS_PER_MM STEPS_PER_REV / LEAD_SCREW_PITCH
+```
 
 ## Spindle
 Make the spindle files using drive_motor

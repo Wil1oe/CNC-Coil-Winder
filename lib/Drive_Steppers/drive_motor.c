@@ -148,5 +148,5 @@ motor_status initialized_motor_for_motion(motor_t *motor, motion_path *paths, ui
     if(err != ESP_OK) return motor_failed_initialization;
     motor->status |= (1u << 2);
 
-    return motor_initialized;
+    return motor_initialized_sucess;
 }

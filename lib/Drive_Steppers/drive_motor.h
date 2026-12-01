@@ -14,7 +14,8 @@ typedef enum {
     not_initialized,
     motor_already_running,
     motor_already_stopped,
-    motor_failed_initialization
+    motor_failed_initialization,
+    motor_initialized_sucess
 } motor_status;
 
 typedef struct {
@@ -57,7 +58,7 @@ motor_status stop_motor(motor_t *motor);
 
 /// @brief Create a motor
 /// @param pins A 2 length array of pin numbers, index 0 is the step pin, index 1 is the dir pin 
-/// @return Motor struct
+/// @return motor_t struct
 motor_t create_motor(const int *pins);
 
 motor_status initialized_motor_for_motion(motor_t *motor, motion_path *paths, uint32_t timer_hz);
