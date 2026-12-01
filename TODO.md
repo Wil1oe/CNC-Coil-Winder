@@ -1,9 +1,7 @@
 # TO-DO
 
-## Homing Switches
-Use the GPIO interrupt functions to pass in the stop_motor function from drive motor, with the carriage motor as the argument so it can stop the motor.
-
-Maybe pass in another function that then calls stop_motor function so i can do some other things like tell the system that the homing switch has flipped
+## Homing Sequence
+Change the step_motor_individual _steps direction after calibrating
 
 ## Carriage Drive
 Make the carriage drive files using drive_motor
@@ -16,3 +14,6 @@ Have a homing sequence using the homing switches functions
 Make the spindle files using drive_motor
 Give angle to step conversion with remainders calculated
 have create motion_path function, make sure this considers step remainders
+
+## Drive_motor
+   change current_period >= 0 in step_motor function after calibrating directions 
