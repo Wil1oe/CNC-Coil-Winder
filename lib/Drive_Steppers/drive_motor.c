@@ -30,16 +30,16 @@ void step_motor(uint32_t alarm_value, void *arg){
     int32_t current_period = current_profile->step_period_array[current_profile->current_period];
 
     if(current_period >= 0){
-        //Write dir pin to forward
+        write_pin(motor->gpio_pins.pin2_mask, WRITE_HIGH);
     }else{
-        //Write dir pin to backwards
+        write_pin(motor->gpio_pins.pin2_mask, WRITE_LOW);
     }
 
-    //write step pin high 
+    write_pin(motor->gpio_pins.pin1_mask, WRITE_HIGH);
 
     esp_rom_delay_us(STEP_PULSE_US);
 
-    //write step pin low
+    write_pin(motor->gpio_pins.pin1_mask, WRITE_LOW);
 }
 
 void End_Motion_Profile(void *arg){
@@ -47,7 +47,8 @@ void End_Motion_Profile(void *arg){
 
     motor->current_period_profile++;
     if(motor->current_period_profile < motor->period_profile_array_len){
-        ///Create another motor ISR and start is
+        esp_err_t err = create_motor_ISR(motor);
+        if(err == ESP_OK) start_motion(motor);
     }
 }
 
@@ -124,10 +125,15 @@ motor_status stop_motor(motor_t *motor){
 /// @param dir_pin The direction pin of the driver
 /// @param step_pin The step pin of the driver
 /// @return Returns the motor struct by value
-motor_t create_motor(uint32_t dir_pin, uint32_t step_pin){
+motor_t create_motor(const int *pins){
+    if(sizeof(pins) / sizeof(pins[0]) < 2){
+        motor_t motor = {
+            .status = 0
+        };
+        return motor;
+    }
     motor_t motor = {
-        .dir_pin = dir_pin,
-        .step_pin = step_pin,
+        .gpio_pins = init_gpio_bundle(pins, 2, OUTPUT, NONE),
         .status = 0
     };
     motor.status |= 1u;

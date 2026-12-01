@@ -1,129 +1,153 @@
-#include <pin_control.h>
+#include "pin_control.h"
 
+static inline uint32_t irq_save(void){
+    uint32_t prev;
+    /*  csrrci -> RISC-V Assembly
+     *      Control and Status Register Read and Clear Immediete
+     *      Inputs
+     *          csrrci [desination register], [Control and Status Register], [5-bit Immediate Mask]  
+     *      In a single hardware clock cycle it reads the Control and Status Register into the desination register
+     *      Then applies the bit mask and sets all 1 bits in the immediete value to 0
+     *          This way it only touches the desired bits
+     *      8 -> 1000 -> bit 3
+     *      Bit 3 is the master interupt switch
+    */
 
-//--------------HEXCODES----------------//
-/*
-1111 F
-1110 E
-1101 D
-1100 C
-1011 B
-1010 A
-1001 9
-1000 8
-0111 7
-0110 6
-0101 5
-0100 4
-0011 3
-0010 2
-0001 1
-0000 0
-*/
-
-
-
-
-//push 1 into the pin bit at GPIO_ENABLE_W1TS for output and GPIO_ENABLE_W1TC for input
-
-/// @brief Sets the pin mode to output, disables reading the true value of the pin
-/// @param pin pin number
-void setPinModeOutput(uint32_t pin){
-
-    //Disabling the input buffer, pullup, pulldown, and routing the pin to the GPIO Matrix
-    uint32_t temp = IO_MUX_GPIO(pin);
-
-    temp = ~(FUN_WPD | FUN_WPU | FUN_IE) & temp;
-
-    temp = (~MCU_SEL_MASK & temp) | MCU_SEL_GPIO;
-
-    IO_MUX_GPIO(pin) = temp;
-
-    //Set the pin to be register driven and have a software controlled output driver
-    GPIO_FUNC_OUT_SEL(pin) = GPIO_FUNC_SIMPLE | OEN_SEL;
-
-    //Set the pin to connect to 3.3V when its set HIGH
-    GPIO_PIN_SETTING(pin) &= GPIO_PIN_DRIVE;
-
-    GPIO_ENABLE_W1TS = (1u << pin);
+    /*
+     *  GCC inline assembly wrapper
+     *  __asm__ volatile ("assembly template" : output operands : input operands : clobbers)
+     * 
+     *  __asm__     : This line is raw assembly
+     *  volatile    : Tells the compiler to not optmize this line
+     *  %0          : Placeholder for the first listed operand, GCC replaces this with an actual register
+     *  "=r"(prev)  : Output operands
+     *      "r"         : Tells GCC compiler to choose any available general purpose register
+     *      "="         : Modifyer saying "write only", overwrites whatever was in that register
+     *      (prev)      : Links the chosen CPU register to the C variable "prev" 
+     *  "   "       : Input operands, EMPTY, no C variable feeds into the intruction
+     *  "memory"    : Clobber => Tells the compiler that the assembly will arbitraily alter memory, tells GCC to finish any C variable writes before the line
+    */
+    __asm__ volatile ("csrrci %0, mstatus, 8" : "=r"(prev) : : "memory");
+    return prev;
 }
 
-//IO_MUX_GPIO(n)
-/*
-    Enable input buffer with a 1 at bit 9
-    Enable either internal pullup, pulldown, or neither, set bit 8 or 7 to 1, or set both to 0
+static inline void irq_restore(uint32_t prev)
+{
+    //If previous had the Master interrupt switch was on, it sets it to on
+    if (prev & 8u)
+        /*  csrsi -> RISC-V Assembly
+         *  Control and Status Register Set Immediate
+         *  Inputs
+         *      csrsi [csr_name], [5-bit immediate mask]
+         *  In a single hardware cycle it writes to the Control Status Register
+         *  8 -> 1000 -> bit 3
+        */
 
-    switch (mode){
-        case pulldown:
-            FUN_WPD | FUN_IE
-            break;
-        case pullup:
-            FUN_WPU | FUN_IE
-            break;
-        case none:
-            ~(FUN_WPD | FUN_WPU) | FUN_IE
-            break;
+        /*  GCC inline assembly wrapper
+         *  no %0, output or input operands
+         *      This instruction takes no inputs from a C variable and has no outputs to a C variable
+         *  "memory"    : Clobber => Clobber => Tells the compiler that the assembly will arbitraily alter memory, tells GCC to finish any C variable writes before the line
+        */
+        __asm__ volatile ("csrsi mstatus, 8" : : : "memory");
+}
+
+static inline void IRAM_ATTR GPIO_ISR(void *arg){
+    GPIO_ISR_ARG *ISR_arg = (GPIO_ISR_ARG*) arg;
+
+    ISR_arg->function(ISR_arg->function_arg);
+}
+
+/// @brief Use the Dedicated Hardware Registers to Write to a Setup Pin
+/// @param mask The pin mask, if 2 pins are being written use the whole bundle mask
+/// @param value WRITE_HIGH or WRITE_LOW
+inline void write_pin(uint32_t mask, bool value){
+    dedic_gpio_cpu_ll_write_mask(mask, value);
+}
+
+inline uint8_t read_pin(gpio_bundle bundle){
+    uint32_t in_values = dedic_gpio_cpu_ll_read_in();
+    return in_values & bundle.whole_bundle_mask;
+}
+
+// const in *gpio_pins is an array {12, 13, 14} where the numbers are the pin numbers
+
+gpio_bundle init_gpio_bundle(const int *gpio_pins, size_t pin_count, PINMODE pinmode, PULLMODE pullmode){
+
+    uint32_t pin1_offset = gpio_pins[0];
+
+    gpio_config_t io_cfg = {
+        .pin_bit_mask = (pin_count == (size_t) 1) ? 1ull << pin1_offset : ((1ull << pin1_offset) | (1ull << gpio_pins[1])),
+        .mode = (pinmode == INPUT) ? GPIO_MODE_INPUT : GPIO_MODE_OUTPUT,
+        .pull_up_en = ((pullmode == PULLUP) ||(pullmode == BOTH)) ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE,
+        .pull_down_en = ((pullmode == PULLDOWN) || (pullmode == BOTH)) ? GPIO_PULLDOWN_ENABLE : GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE
+    };
+
+    gpio_config(&io_cfg);
+
+
+    ///Create the dedicated GPIO Bundle to attach to the hardware registers
+    dedic_gpio_bundle_config_t cfg = {
+        .array_size = pin_count,
+        .gpio_array = gpio_pins,
+        .flags.out_en = (pinmode == OUTPUT) ? 1 : 0,
+        .flags.in_en = (pinmode == INPUT) ? 1 : 0
+    };
+
+    gpio_bundle bundle;
+
+    bundle.status = 0;
+    if(pin_count > 2) return bundle;
+
+
+    esp_err_t err = dedic_gpio_new_bundle(&cfg, &bundle);
+    if(pinmode == OUTPUT){
+        err = dedic_gpio_get_out_mask(bundle.handle, &(bundle.whole_bundle_mask));
+    }else{
+        err = dedic_gpio_get_in_mask(bundle.handle, &(bundle.whole_bundle_mask));
+    }
+    err = dedic_gpio_get_out_offset(bundle.handle, &(bundle.offset));
+
+    
+    
+
+    bundle.pin1_mask = (1 << (bundle.offset + (pin1_offset)));
+
+    bundle.status |= (1u << 1);
+
+    if(pin_count > (size_t) 1) {
+        bundle.status |= (1u << 2);
+        uint32_t pin2_offset = gpio_pins[1];
+        bundle.pin2_mask = (1 << (bundle.offset + (pin2_offset)));
     }
 
-    Use the MCU_SEL_MASK and MCU_SEL_GPIO macros to set the pin to route to the GPIO Matrix
-    AND ~MCU_SEL_MASK with the register's values to set bits 14:12 to 0 while keeping the rest the same
-    then OR MCU_SEL_GPIO to set bit 12 to 1
-*/
-/// @brief Sets the pins mode to input while setting the pullmode
-/// @param pin pin number
-/// @param mode pullup, pulldown, or none for the internal pull resistor
-void setPinModeInput(uint32_t pin, pullmode mode){
+    if(err == ESP_OK) bundle.status |= 1u;
 
-    GPIO_ENABLE_W1TC = (1u << pin); 
-
-    //Enabling the desired pullup, and routing the pin to the GPIO Matrix
-    uint32_t temp = IO_MUX_GPIO(pin);
-
-    temp |= FUN_IE; 
-
-    //Sets pulldown and pullup off, in the none case and so both cant be active at once
-    temp &= ~(FUN_WPD | FUN_WPU);
-
-    switch (mode) {
-        case pulldown:
-            temp |= FUN_WPD;
-            break;
-        case pullup:
-            temp |= FUN_WPU;
-            break;
-    }
-
-    temp = (~MCU_SEL_MASK & temp) | MCU_SEL_GPIO;
-
-    IO_MUX_GPIO(pin) = temp;
-
-    //Set the pin to be register driven and have a software controlled output driver
-    GPIO_FUNC_OUT_SEL(pin) = GPIO_FUNC_SIMPLE | OEN_SEL;
-
+    return bundle;
 }
 
+void attach_interrupt(uint32_t pin_num, gpio_int_type_t interrupt_type, GPIO_ISR_ARG *interrupt_arg){
+    gpio_set_intr_type((gpio_num_t)pin_num, interrupt_type);
+    
+    gpio_install_isr_service(0);
 
-void pinMode(uint32_t pin, pin_mode mode, pullmode pull){
-    if(mode == input){
-        setPinModeInput(pin, pull);
-    }
-    else{
-        setPinModeOutput(pin);
-    }
+    gpio_isr_handler_add((gpio_num_t) pin_num, GPIO_ISR, interrupt_arg);
 }
 
-/// @brief Returns 0 or 1 depending pins value, does not perform a check to see if the pin is set as input
-/// @param pin pin number
-inline int readPin(uint32_t pin){
-    //bit shift right the pin number putting the pins value at bit 0, and this with 1 to set all other bits to 0, return this as an int
-    //Will return 0 or 1
-    return (int) ((GPIO_READ >> pin) & 1u);
+void dettach_interrupt(uint32_t pin_num){
+    gpio_isr_handler_remove((gpio_num_t) pin_num);
 }
 
-/// @brief Writes a 1 or 0 value to the pin, does not perform a check if the pin is set as output
-/// @param pin pin number
-/// @param value 1 or 0 value to be written
-inline void writePin(uint32_t pin, bool value){
-    if (value) GPIO_OUT_W1TS = 1u << pin; else GPIO_OUT_W1TC = 1u << pin;
+inline void enable_interrupt(uint32_t pin_num){
+    gpio_intr_enable((gpio_num_t) pin_num);
 }
 
+inline void disable_interrupt(uint32_t pin_num){
+    gpio_intr_disable((gpio_num_t) pin_num);
+}
+
+inline void disable_interrupt_safe(uint32_t pin_num){
+    uint32_t irq = irq_save();
+    disable_interrupt(pin_num);
+    irq_restore(irq);
+}

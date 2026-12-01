@@ -3,7 +3,9 @@
 
 #include "s_curve.h"
 #include "hardware_timer_interrupt.h"
+#include "pin_control.h"
 #define STEP_PULSE_US 1
+
 
 
 typedef enum {
@@ -38,9 +40,7 @@ typedef struct {
 
     uint32_t                period_profile_array_len;
 
-    uint32_t                dir_pin;
-
-    uint32_t                step_pin;
+    gpio_bundle             gpio_pins;
 
     /// @brief Bit 0: Initialized with pins, Bit 1: Initialized with Profiles, Bit 2: Intialized with ISR ,Bit 3: Running
     uint8_t                 status;
@@ -55,7 +55,10 @@ motor_status start_motion(motor_t *motor);
 
 motor_status stop_motor(motor_t *motor);
 
-motor_t create_motor(uint32_t dir_pin, uint32_t step_pin);
+/// @brief Create a motor
+/// @param pins A 2 length array of pin numbers, index 0 is the step pin, index 1 is the dir pin 
+/// @return Motor struct
+motor_t create_motor(const int *pins);
 
 motor_status initialized_motor_for_motion(motor_t *motor, motion_path *paths, uint32_t timer_hz);
 
