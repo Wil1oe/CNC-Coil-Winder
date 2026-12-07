@@ -57,34 +57,28 @@ static inline void IRAM_ATTR GPIO_ISR(void *arg){
     ISR_arg->function(ISR_arg->function_arg);
 }
 
-/// @brief Use the Dedicated Hardware Registers to Write to a Setup Pin
-/// @param mask The pin mask, if 2 pins are being written use the whole bundle mask
-/// @param value WRITE_HIGH or WRITE_LOW
-inline void write_pin(uint32_t mask, bool value){
-    dedic_gpio_cpu_ll_write_mask(mask, value);
-}
 
-inline uint8_t read_pin(gpio_bundle bundle){
-    uint32_t in_values = dedic_gpio_cpu_ll_read_in();
-    return in_values & bundle.whole_bundle_mask;
-}
 
 // const in *gpio_pins is an array {12, 13, 14} where the numbers are the pin numbers
 
 gpio_bundle init_gpio_bundle(const int *gpio_pins, size_t pin_count, PINMODE pinmode, PULLMODE pullmode){
+    gpio_bundle bundle = {0};       //status = 0 means "not initialized" if we return early
 
-    uint32_t pin1_offset = gpio_pins[0];
+    if(pin_count == 0 || pin_count > MAX_PINS_PER_BUNDLE) return bundle;
+
+    uint64_t pin_bit_mask = 0;
+    for(size_t i = 0; i < pin_count; i++){
+        pin_bit_mask |= (1ull << gpio_pins[i]);
+    }
 
     gpio_config_t io_cfg = {
-        .pin_bit_mask = (pin_count == (size_t) 1) ? 1ull << pin1_offset : ((1ull << pin1_offset) | (1ull << gpio_pins[1])),
+        .pin_bit_mask = pin_bit_mask,
         .mode = (pinmode == INPUT) ? GPIO_MODE_INPUT : GPIO_MODE_OUTPUT,
         .pull_up_en = ((pullmode == PULLUP) ||(pullmode == BOTH)) ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE,
         .pull_down_en = ((pullmode == PULLDOWN) || (pullmode == BOTH)) ? GPIO_PULLDOWN_ENABLE : GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE
     };
-
-    gpio_config(&io_cfg);
-
+    if(gpio_config(&io_cfg) != ESP_OK) return bundle;
 
     ///Create the dedicated GPIO Bundle to attach to the hardware registers
     dedic_gpio_bundle_config_t cfg = {
@@ -93,36 +87,30 @@ gpio_bundle init_gpio_bundle(const int *gpio_pins, size_t pin_count, PINMODE pin
         .flags.out_en = (pinmode == OUTPUT) ? 1 : 0,
         .flags.in_en = (pinmode == INPUT) ? 1 : 0
     };
+    if(dedic_gpio_new_bundle(&cfg, &bundle.handle) != ESP_OK) return bundle;
 
-    gpio_bundle bundle;
-
-    bundle.status = 0;
-    if(pin_count > 2) return bundle;
-
-
-    esp_err_t err = dedic_gpio_new_bundle(&cfg, &bundle);
+    esp_err_t err;
+    uint32_t off = 0;
     if(pinmode == OUTPUT){
         err = dedic_gpio_get_out_mask(bundle.handle, &(bundle.whole_bundle_mask));
+        if(err == ESP_OK) err = dedic_gpio_get_out_offset(bundle.handle, &off);
+        bundle.status |= (1u << 1);
     }else{
         err = dedic_gpio_get_in_mask(bundle.handle, &(bundle.whole_bundle_mask));
+        if(err == ESP_OK) err = dedic_gpio_get_in_offset(bundle.handle, &off);
     }
-    err = dedic_gpio_get_out_offset(bundle.handle, &(bundle.offset));
+    if(err != ESP_OK) return bundle;
 
-    
-    
+    bundle.offset = (uint8_t) off;
 
-    bundle.pin1_mask = (1 << (bundle.offset + (pin1_offset)));
-
-    bundle.status |= (1u << 1);
-
-    if(pin_count > (size_t) 1) {
+    //Masks are the pin's POSITION in the bundle (0, 1), not its GPIO number
+    bundle.pin1_mask = (1u << (off + 0));
+    if(pin_count > 1){
         bundle.status |= (1u << 2);
-        uint32_t pin2_offset = gpio_pins[1];
-        bundle.pin2_mask = (1 << (bundle.offset + (pin2_offset)));
+        bundle.pin2_mask = (1u << (off + 1));
     }
 
-    if(err == ESP_OK) bundle.status |= 1u;
-
+    bundle.status |= 1u;
     return bundle;
 }
 

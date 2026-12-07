@@ -4,6 +4,7 @@
 #include "s_curve.h"
 #include "hardware_timer_interrupt.h"
 #include "pin_control.h"
+#include "esp_rom_sys.h"
 #define STEP_PULSE_US 1
 
 
@@ -21,7 +22,8 @@ typedef enum {
 typedef struct {
     int32_t         step_period_array[ARRAY_SIZE];
 
-    uint32_t        current_period;
+    /// @brief true = DIR pin high for this whole profile
+    bool            forward;
 
     uint32_t        step_period_array_len; 
 
@@ -44,13 +46,13 @@ typedef struct {
     gpio_bundle             gpio_pins;
 
     /// @brief Bit 0: Initialized with pins, Bit 1: Initialized with Profiles, Bit 2: Intialized with ISR ,Bit 3: Running
-    uint8_t                 status;
+    volatile uint8_t        status;
 
 } motor_t;
 
-void step_motor(uint32_t alarm_value, void *arg);
+void step_motor(void *arg);
 
-void End_Motion_Profile(void *arg);
+bool End_Motion_Profile(void *arg);
 
 motor_status start_motion(motor_t *motor);
 
@@ -59,7 +61,7 @@ motor_status stop_motor(motor_t *motor);
 /// @brief Create a motor
 /// @param pins A 2 length array of pin numbers, index 0 is the step pin, index 1 is the dir pin 
 /// @return motor_t struct
-motor_t create_motor(const int *pins);
+motor_t create_motor(const int pins[2]);
 
 motor_status initialized_motor_for_motion(motor_t *motor, motion_path *paths, uint32_t timer_hz);
 

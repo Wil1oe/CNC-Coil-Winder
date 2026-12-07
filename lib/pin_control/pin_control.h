@@ -9,7 +9,7 @@
 
 #define MAX_PINS_PER_BUNDLE 2
 #define WRITE_LOW 0x0
-#define WRITE_HIGH 0xFF
+#define WRITE_HIGH 0xFFFFFFFFu
 
 //Use dedic_gpio_cpu_ll_write_mask(mask, WRITE_LOW or WRITE_HIGH) to write the pin
 
@@ -52,9 +52,14 @@ typedef struct {
 /// @brief Use the Dedicated Hardware Registers to Write to a Setup Pin
 /// @param mask The pin mask, if 2 pins are being written use the whole bundle mask
 /// @param value WRITE_HIGH or WRITE_LOW
-inline void write_pin(uint32_t mask, bool value);
+static inline void write_pin(uint32_t mask, uint32_t value){
+    dedic_gpio_cpu_ll_write_mask(mask, value);
+}
 
-inline uint8_t read_pin(gpio_bundle bundle);
+static inline uint8_t read_pin(gpio_bundle bundle){
+    uint32_t in_values = dedic_gpio_cpu_ll_read_in();
+    return in_values & bundle.whole_bundle_mask;
+}
 
 gpio_bundle init_gpio_bundle(const int *gpio_pins, size_t pin_count, PINMODE pinmode, PULLMODE pullmode);
 
@@ -62,10 +67,10 @@ void attach_interrupt(uint32_t pin_num, gpio_int_type_t interrupt_type, GPIO_ISR
 
 void dettach_interrupt(uint32_t pin_num);
 
-inline void enable_interrupt(uint32_t pin_num);
+void enable_interrupt(uint32_t pin_num);
 
-inline void disable_interrupt(uint32_t pin_num);
+void disable_interrupt(uint32_t pin_num);
 
-inline void disable_interrupt_safe(uint32_t pin_num);
+void disable_interrupt_safe(uint32_t pin_num);
 
 #endif

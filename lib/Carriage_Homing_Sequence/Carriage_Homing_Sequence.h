@@ -2,6 +2,7 @@
 #define CARRIAGE_HOMING_SEQUENCE_H
 
 #include "pin_control.h"
+#include "esp_rom_sys.h"
 
 /// @brief The homing sequence for the carriage
 /// @param motor_pin_bundle The gpio bundle made for the carriage motor

@@ -1,24 +1,32 @@
 #ifndef S_CURVE_H
 #define S_CURVE_H
 
-#define JERK 50.0f
-#define MAX_ACCEL 100.0f
-#define MAX_VEL 800.0f
-#define MIN_INIT_VEL 100.0f
-#define BASE_INIT_ACCEL 0.0f
+/* Edit these: integer tuning values */
+#define JERK_INT          50
+#define MAX_ACCEL_INT     100
+#define MAX_VEL_INT       800
+#define MIN_INIT_VEL_INT  100
 
-#define MAX_JERK_END_STEP ((MAX_ACCEL - BASE_INIT_ACCEL)/JERK)
-#define VEL_BEFORE_DEJERK (MAX_VEL - ((MAX_ACCEL * MAX_ACCEL)/(2.0f*JERK)))
-#define VEL_MAX_ACCEL_START ((MIN_INIT_VEL + (BASE_INIT_ACCEL*MAX_JERK_END_STEP) + (0.5f * JERK * MAX_JERK_END_STEP * MAX_JERK_END_STEP)))
-#define DEJERK_START ((VEL_BEFORE_DEJERK + ((VEL_BEFORE_DEJERK - VEL_MAX_ACCEL_START)/ MAX_ACCEL)))
-#define ACCEL_END_STEP ((MAX_ACCEL / JERK) + DEJERK_START)
+/* Float versions used by the maths in s_curve.c */
+#define JERK            ((float) JERK_INT)
+#define MAX_ACCEL       ((float) MAX_ACCEL_INT)
+#define MAX_VEL         ((float) MAX_VEL_INT)
+#define MIN_INIT_VEL    ((float) MIN_INIT_VEL_INT)
+#define BASE_INIT_ACCEL 0.0f    // ARRAY_SIZE formula below assumes this is 0
 
-#define ARRAY_SIZE ((uint32_t) (ACCEL_END_STEP + 0.5f))
+/* Integer ceiling division: CEIL_DIV(7, 2) = 4 */
+#define CEIL_DIV(a, b)  (((a) + (b) - 1) / (b))
+
+/* Longest ramp = A/J + (Vmax - Vmin)/A, each part rounded up, +1 margin for the ceil() in the fill loop */
+#define ARRAY_SIZE ( CEIL_DIV(MAX_ACCEL_INT, JERK_INT) \
+                   + CEIL_DIV(MAX_VEL_INT - MIN_INIT_VEL_INT, MAX_ACCEL_INT) \
+                   + 1 )
 
 #define MAX_PATH_SIZE 10
 
 #include <stdlib.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include <math.h>
 #include "esp_err.h"
 
@@ -29,7 +37,7 @@
 /*#define MAX_VEL 800.0         */
 /*#define MIN_INIT_VEL 100.0    */
 /*#define BASE_INIT_ACCEL 0.0   */
-/*ARRAY_SIZE = 81               */
+/*ARRAY_SIZE = 10               */
 
 typedef struct {
     float jerk_end_step;

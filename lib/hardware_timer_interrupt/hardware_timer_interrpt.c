@@ -1,5 +1,7 @@
 #include "hardware_timer_interrupt.h"
 
+static bool ISR_Callback(gptimer_handle_t timer, const gptimer_alarm_event_data_t *ev, void *ctx);
+
 static inline uint32_t irq_save(void){
     uint32_t prev;
     /*  csrrci -> RISC-V Assembly
@@ -55,40 +57,44 @@ static inline void irq_restore(uint32_t prev)
 /*ISR Timer functions                                   */
 /*======================================================*/
 
-static inline void IRAM_ATTR set_next_timer(ISR_t *ISR, int32_t alarm_count){
-    gptimer_alarm_config_t timer_config = {
-        .alarm_count    =   alarm_count >= 0 ? alarm_count : -alarm_count,
-        
-        .reload_count   =   0,
+/// @brief Shortest allowed step period in timer ticks (10 MHz / 20 kHz = 500 ticks = 50 us)
+#define MIN_PERIOD_TICKS (TIMER_HZ / MAX_STEP_HZ)
 
+static inline void IRAM_ATTR set_next_timer(ISR_t *ISR, int32_t alarm_count){
+    //Use 64 bit so -INT32_MIN can't overflow
+    int64_t ticks = (alarm_count >= 0) ? (int64_t)alarm_count : -(int64_t)alarm_count;
+    if(ticks < MIN_PERIOD_TICKS) ticks = MIN_PERIOD_TICKS;
+
+    gptimer_alarm_config_t timer_config = {
+        .alarm_count    =   (uint64_t) ticks,
+        .reload_count   =   0,
         .flags.auto_reload_on_alarm = true
     };
 
     gptimer_set_alarm_action(ISR->Timer, &timer_config);
 }
 
+/// @brief The period for the step the ISR is about to take: from the array first, then the repeating value
+static inline int32_t IRAM_ATTR next_period(const ISR_t *ISR){
+    return (ISR->Array_Index < ISR->Array_Length) ? ISR->Timer_Period_Array[ISR->Array_Index] : ISR->Repeating_Value;
+}
+
 static esp_err_t timer_init(ISR_t *ISR){
     gptimer_config_t cfg = {
         .clk_src        =   GPTIMER_CLK_SRC_DEFAULT,
-
         .direction      =   GPTIMER_COUNT_UP,
-
         .resolution_hz  =   TIMER_HZ
     };
 
     esp_err_t err = gptimer_new_timer(&cfg, &ISR->Timer);
-
     if(err != ESP_OK) return err;
 
-    gptimer_event_callbacks_t callback;
-
-    if(ISR->Status >> 2){
-        callback.on_alarm = ISR_Callback_Repeating;
-    }else{
-        callback.on_alarm = ISR_Callback_Non_Repeating;
-    }
+    gptimer_event_callbacks_t callback = {
+        .on_alarm = ISR_Callback
+    };
 
     err = gptimer_register_event_callbacks(ISR->Timer, &callback, ISR);
+    if(err != ESP_OK) return err;
 
     return gptimer_enable(ISR->Timer);
 }
@@ -97,82 +103,66 @@ static esp_err_t timer_init(ISR_t *ISR){
 /*ISR                                                   */
 /*======================================================*/
 
-/// @brief 
-/// @param timer 
-/// @param ev 
-/// @param ctx A void pointer that is decided when the ISR is created, in this case its the ISR struct used to create the timer 
-/// @return 
-static inline void IRAM_ATTR ISR_Callback_Repeating(gptimer_handle_t timer, const gptimer_alarm_event_data_t *ev, void *ctx){
+/// @brief One alarm = one step. Walks the period array, then the repeating value, then asks End_Function for the next segment
+static bool IRAM_ATTR ISR_Callback(gptimer_handle_t timer, const gptimer_alarm_event_data_t *ev, void *ctx){
+    (void) ev;
     ISR_t *ISR = (ISR_t*) ctx;
 
+    //1. Take the step for this alarm
+    ISR->Function(ISR->Function_Arg);
+
+    //2. Move forward one step in the segment
     if(ISR->Array_Index < ISR->Array_Length){
-        ISR->Function(ev->alarm_value, ISR);
         ISR->Array_Index++;
-        set_next_timer(ISR, ISR->Timer_Period_Array[ISR->Array_Index]);
-    }
-    else if (ISR->Repeating_Count > 0){
-        ISR->Function(INT32_MIN, ISR);
+    }else if(ISR->Repeating_Count > 0){
         ISR->Repeating_Count--;
-        set_next_timer(ISR, ISR->Repeating_Value);
     }
-    else{
-        gptimer_stop(timer);
-        ISR->End_Function(ISR->End_Function_Arg);
-        //And the status with 1111 1110 to set bit 0 to 0 so set the ISR to not running
-        ISR->Status &= ~(1u);
-        return;
-    }
-}
 
-static inline void IRAM_ATTR ISR_Callback_Non_Repeating(gptimer_handle_t timer, const gptimer_alarm_event_data_t *ev, void *ctx){
-    ISR_t *ISR = (ISR_t*) ctx;
-    
-    if(ISR->Array_Index < ISR->Array_Length){
-        ISR->Function(ev->alarm_value, ISR);
-        ISR->Array_Index++;
-        set_next_timer(ISR, ISR->Timer_Period_Array[ISR->Array_Index]);
+    //3. Segment finished: ask for the next one, stop if there is none
+    if(ISR->Array_Index >= ISR->Array_Length && ISR->Repeating_Count == 0){
+        if(ISR->End_Function == NULL || !ISR->End_Function(ISR->End_Function_Arg)){
+            gptimer_stop(timer);
+            ISR->Status &= ~(1u);
+            return false;
+        }
     }
-    else{
-        gptimer_stop(timer);
-        ISR->End_Function(ISR->End_Function_Arg);
-        //And the status with 1111 1110 to set bit 0 to 0 so set the ISR to not running
-        ISR->Status &= ~(1u);
-        return;
-    }
+
+    //4. Schedule the next step
+    set_next_timer(ISR, next_period(ISR));
+    return false;
 }
 
 /*======================================================*/
 /*ISR Creation                                          */
 /*======================================================*/
 
-esp_err_t create_timer_ISR(ISR_t *ISR, ISR_Function callback, void *arg, ISR_END_Function end_callback, void *end_arg, int32_t *pulse_array, uint32_t array_len, int32_t repeating_val, uint32_t repeating_count){
+esp_err_t create_timer_ISR(ISR_t *ISR, ISR_Function callback, void *arg, ISR_END_Function end_callback, void *end_arg){
+    //Bit 1 set means this ISR_t already owns a hardware timer, don't make a second one
+    if(ISR->Status & (1u << 1)) return ESP_ERR_INVALID_STATE;
+
     *ISR = (ISR_t) {
-        .Timer_Period_Array = pulse_array,
-        .Array_Index = 0,
-        .Array_Length = array_len,
         .Function = callback,
         .Function_Arg = arg,
         .End_Function = end_callback,
         .End_Function_Arg = end_arg,
-        .Repeating_Value = repeating_val,
-        .Repeating_Count = repeating_count,
         .Status = 0u
     };
 
-    ///Need to set the status
-    ///bit 0 is running
-    ///bit 1 is initialized
-    ///bit 2 is repeating
-    ///Set bit 2 now, set bit 1 at the end of this function
-
-    ///Set the repeating bit to 0 if repeating count is 0 otherwise set it to 1
-    ISR->Status = (repeating_count == 0) ? ISR->Status & ~(1u << 2) : ISR->Status | (1u << 2);
-
     esp_err_t err = timer_init(ISR);
-
     if(err == ESP_OK) ISR->Status |= (1u << 1);
 
     return err;
+}
+
+bool IRAM_ATTR ISR_load_segment(ISR_t *ISR, int32_t *periods, uint32_t len, int32_t repeating_val, uint32_t repeating_count){
+    if(len == 0 && repeating_count == 0) return false;
+
+    ISR->Timer_Period_Array = periods;
+    ISR->Array_Index = 0;
+    ISR->Array_Length = len;
+    ISR->Repeating_Value = repeating_val;
+    ISR->Repeating_Count = repeating_count;
+    return true;
 }
 
 /*======================================================*/
@@ -180,7 +170,7 @@ esp_err_t create_timer_ISR(ISR_t *ISR, ISR_Function callback, void *arg, ISR_END
 /*======================================================*/
 
 esp_err_t Stop_ISR_Timer(ISR_t *ISR){
-    esp_err_t err;
+    esp_err_t err = ESP_OK;
     uint32_t irq = irq_save();
     if(ISR->Status & 1u){
         err = gptimer_stop(ISR->Timer);
@@ -191,27 +181,22 @@ esp_err_t Stop_ISR_Timer(ISR_t *ISR){
 }
 
 esp_err_t start_ISR_timer(ISR_t *ISR){
-    uint32_t irq = irq_save();
+    if(!(ISR->Status & (1u << 1))) return ESP_ERR_INVALID_STATE;                        //no timer yet
+    if(ISR->Array_Index >= ISR->Array_Length && ISR->Repeating_Count == 0) return ESP_ERR_INVALID_STATE;  //nothing loaded
 
+    uint32_t irq = irq_save();
     if(ISR->Status & 1u){
+        irq_restore(irq);
         return ESP_ERR_INVALID_STATE;
     }
-
     ISR->Status |= 1u;
     irq_restore(irq);
 
     gptimer_set_raw_count(ISR->Timer, 0);
-
-    set_next_timer(ISR, ISR->Timer_Period_Array[ISR->Array_Index]);
+    set_next_timer(ISR, next_period(ISR));
 
     esp_err_t err = gptimer_start(ISR->Timer);
+    if(err != ESP_OK) ISR->Status &= ~(1u);
 
-    if(err != ESP_OK){
-        ISR->Status &= ~(1u);
-    }
-    
     return err;
 }
-
-
-

@@ -16,10 +16,10 @@
 #include "esp_attr.h"
 
 /// @brief Pointer to the function that the ISR will call, 2 args as listed below are required
-typedef void (*ISR_Function)(uint32_t alarm_value, void *arg);
+typedef void (*ISR_Function)(void *arg);
 
-/// @brief The function the ISR will call when it ends
-typedef void (*ISR_END_Function)(void *arg);
+/// @brief Called when a segment finishes. Load the next segment with ISR_load_segment and return true, or return false to stop
+typedef bool (*ISR_END_Function)(void *arg);
 
 typedef struct {
     /// @brief The Timer the ISR is using
@@ -52,14 +52,19 @@ typedef struct {
     /// @brief How many times the repeating value goes for
     uint32_t            Repeating_Count;
 
-    /// @brief Bit 0: If the ISR is running, Bit 1: If the ISR is initialized, Bit 2: If the Array has a repeating value
-    uint8_t             Status;
+    /// @brief Bit 0: If the ISR is running, Bit 1: If the ISR is initialized (owns a hardware timer)
+    volatile uint8_t    Status;
 } ISR_t;
 
-esp_err_t create_timer_ISR(ISR_t *ISR, ISR_Function callback, void *arg, ISR_END_Function end_callback, void *end_arg, int32_t *pulse_array, uint32_t array_len, int32_t repeating_val, uint32_t repeating_count);
+/// @brief Create the hardware timer ONCE. The ISR_t must start zeroed (static/global) and must never be copied or moved afterwards
+esp_err_t create_timer_ISR(ISR_t *ISR, ISR_Function callback, void *arg, ISR_END_Function end_callback, void *end_arg);
+
+/// @brief Point the ISR at a new segment. Call from End_Function, or from a task while the timer is stopped
+/// @return false if the segment is empty (nothing loaded)
+bool ISR_load_segment(ISR_t *ISR, int32_t *periods, uint32_t len, int32_t repeating_val, uint32_t repeating_count);
 
 esp_err_t Stop_ISR_Timer(ISR_t *ISR);
 
-esp_err_t start_timer(ISR_t *ISR);
+esp_err_t start_ISR_timer(ISR_t *ISR);
 
 #endif
