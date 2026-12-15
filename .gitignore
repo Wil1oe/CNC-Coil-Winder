@@ -2,7 +2,7 @@
 .vscode/*
 
 src/CMakeList*
-
+TODO.md
 include/
 test/
 lib/README
